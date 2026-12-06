@@ -1,4 +1,4 @@
-import { configureVapid, listKind, listSubs, pushEnv, sendToSubs } from '../lib/send-push.mjs'
+import { configureVapid, listSubs, pushEnv, sendToSubs } from '../lib/send-push.mjs'
 import { dailyQuestion, limaHour } from '../../src/lib/questions.js'
 
 /*
@@ -20,26 +20,6 @@ const QUESTION_HOUR = 9 // hora de Lima
 
 const reply = (status, body) => Response.json(body, { status })
 
-async function putItem({ base, resource }, item) {
-  const res = await fetch(`${base}/${resource}/${encodeURIComponent(item.id)}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(item),
-  })
-  if (!res.ok) throw new Error(`Mock API respondió ${res.status}`)
-  return res.json()
-}
-
-async function createItem({ base, resource }, data) {
-  const res = await fetch(`${base}/${resource}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ date: Date.now(), ...data }),
-  })
-  if (!res.ok) throw new Error(`Mock API respondió ${res.status}`)
-  return res.json()
-}
-
 const short = (s, n = 140) => {
   const t = (s || '').trim()
   return t.length > n ? `${t.slice(0, n - 3)}…` : t
@@ -47,8 +27,9 @@ const short = (s, n = 140) => {
 
 export async function runDaily(now = new Date()) {
   const env = pushEnv()
-  if (!env.base || !env.publicKey || !env.privateKey) throw new Error('Faltan variables de entorno de push')
-  const cfg = { base: env.base, resource: env.resource }
+  const { store } = env
+  if (!store.ok || !env.publicKey || !env.privateKey) throw new Error('Faltan variables de entorno de push')
+  const cfg = { store }
   const result = { capsules: 0, question: false, sent: 0, removed: 0, errors: 0 }
   let subs = null
   const getSubs = async () => (subs ??= await listSubs(cfg))
@@ -68,11 +49,11 @@ export async function runDaily(now = new Date()) {
   }
 
   // 1. Cápsulas que se abren
-  const due = (await listKind(cfg, 'capsule'))
+  const due = (await store.list('capsule'))
     .filter((c) => !c.notified && Number(c.openAt || 0) <= now.getTime())
   for (const c of due) {
     try {
-      await putItem(cfg, { ...c, notified: true }) // primero se marca: otra ejecución ya no la avisa
+      await store.put({ ...c, notified: true }) // primero se marca: otra ejecución ya no la avisa
     } catch {
       continue // si no se pudo marcar, no se avisa (se reintenta en la próxima hora)
     }
@@ -88,9 +69,9 @@ export async function runDaily(now = new Date()) {
   // 2. Pregunta del día (desde las 9 de Lima, una vez por día)
   if (limaHour(now) >= QUESTION_HOUR) {
     const q = dailyQuestion(now)
-    const logs = await listKind(cfg, 'dailyLog')
+    const logs = await store.list('dailyLog')
     if (!logs.some((l) => l.key === q.key)) {
-      await createItem(cfg, { kind: 'dailyLog', key: q.key }) // primero el registro, luego el aviso
+      await store.create({ kind: 'dailyLog', key: q.key }) // primero el registro, luego el aviso
       result.question = true
       await send({ title: '💭 Pregunta del día', body: q.text, url: '/pregunta', tag: `question-${q.key}` })
     }

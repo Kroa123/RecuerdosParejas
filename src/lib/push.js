@@ -19,11 +19,13 @@ export const pushSupported = () =>
   typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
 
 /*
- * La función de Netlify solo lee la Mock API de sus variables de entorno: si en Ajustes
- * se configuró otra URL o recurso, los avisos no llegarían, así que no se ofrecen.
+ * La función de Netlify solo lee la base de datos de sus variables de entorno (Supabase o la
+ * Mock API): si en Ajustes se configuró otra URL o recurso, los avisos no llegarían, así que no se ofrecen.
  */
 function usesDefaultApi() {
-  const { url, resource, mode } = getConfig()
+  const { url, resource, mode, provider } = getConfig()
+  // Supabase solo se usa con las variables del despliegue: la función lee esas mismas
+  if (provider === 'supabase') return true
   const envUrl = (import.meta.env.VITE_MOCKAPI_URL || '').trim().replace(/\/+$/, '')
   const envRes = (import.meta.env.VITE_MOCKAPI_RESOURCE || 'recuerdos').trim()
   return mode === 'remote' && !!envUrl && url === envUrl && resource === envRes

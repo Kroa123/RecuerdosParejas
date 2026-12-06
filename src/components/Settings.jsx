@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import Modal from './Modal'
-import { exportAll, getConfig, importAll, resetConfig, setConfig, testConnection } from '../lib/api'
+import { exportAll, getConfig, importAll, resetConfig, setConfig, supabaseConfigured, testConnection } from '../lib/api'
 import { useToast } from './Toast'
 import Icon from './Icon'
 
@@ -80,25 +80,42 @@ export default function Settings({ onClose }) {
 
   return (
     <Modal title="Almacenamiento" subtitle="Dónde se guardan los recuerdos" onClose={() => onClose(false)}>
-      <p className="muted small">
-        Ahora mismo: <b>{cfg.mode === 'remote' ? 'Mock API' : 'este navegador (local)'}</b>. Deja la URL vacía y guarda para
-        usar solo este navegador.{ENV_URL ? ' “Usar valor por defecto” vuelve a la Mock API configurada en el despliegue.' : ''}
-      </p>
-      <label className="field">
-        <span>URL base de la Mock API</span>
-        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://xxxx.mockapi.io/api/v1" />
-      </label>
-      <label className="field">
-        <span>Recurso</span>
-        <input value={resource} onChange={(e) => setResource(e.target.value)} placeholder="recuerdos" />
-      </label>
-      <div className="row gap">
-        <button className="btn ghost sm" disabled={!url.trim() || testing} onClick={test}>{testing ? 'Probando…' : 'Probar conexión'}</button>
-        <button className="btn sm" onClick={save}>Guardar</button>
-        <button className="btn subtle sm" onClick={() => { resetConfig(); onClose(true) }}>Usar valor por defecto</button>
-      </div>
+      {supabaseConfigured() ? (
+        <>
+          <p className="muted small">
+            {cfg.provider === 'supabase'
+              ? <>Ahora mismo: <b>Supabase</b> (configurado en el despliegue). Los recuerdos y fotos se comparten entre los dos.</>
+              : <>Ahora mismo: <b>este navegador (local)</b>. Lo que guardes aquí no lo verá tu pareja.</>}
+          </p>
+          <div className="row gap">
+            {cfg.provider === 'supabase'
+              ? <button className="btn subtle sm" onClick={() => { setConfig({ url: '' }); onClose(true) }}>Usar solo este navegador</button>
+              : <button className="btn sm" onClick={() => { resetConfig(); onClose(true) }}>Volver a Supabase</button>}
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="muted small">
+            Ahora mismo: <b>{cfg.provider === 'mockapi' ? 'Mock API' : 'este navegador (local)'}</b>. Deja la URL vacía y guarda para
+            usar solo este navegador.{ENV_URL ? ' “Usar valor por defecto” vuelve a la Mock API configurada en el despliegue.' : ''}
+          </p>
+          <label className="field">
+            <span>URL base de la Mock API</span>
+            <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://xxxx.mockapi.io/api/v1" />
+          </label>
+          <label className="field">
+            <span>Recurso</span>
+            <input value={resource} onChange={(e) => setResource(e.target.value)} placeholder="recuerdos" />
+          </label>
+          <div className="row gap">
+            <button className="btn ghost sm" disabled={!url.trim() || testing} onClick={test}>{testing ? 'Probando…' : 'Probar conexión'}</button>
+            <button className="btn sm" onClick={save}>Guardar</button>
+            <button className="btn subtle sm" onClick={() => { resetConfig(); onClose(true) }}>Usar valor por defecto</button>
+          </div>
+        </>
+      )}
       <hr />
-      <p className="muted small">Respaldo: descarga todo o súbelo a la fuente actual (sirve para pasar de local a la Mock API). Los elementos que ya existen no se duplican.</p>
+      <p className="muted small">Respaldo: descarga todo o súbelo a la fuente actual (sirve para pasar de local a la base compartida). Los elementos que ya existen no se duplican.</p>
       <div className="row gap">
         <button className="btn ghost sm" onClick={download}><Icon name="download" size={15} /> Descargar respaldo</button>
         <label className="btn ghost sm" aria-disabled={importing}>

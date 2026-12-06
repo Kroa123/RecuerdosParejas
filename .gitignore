@@ -28,3 +28,6 @@ dist-ssr
 # Configuración local del asistente (no se sube)
 CLAUDE.md
 .claude/
+
+# Respaldos de datos (contienen fotos y mensajes privados)
+respaldo-mockapi-*.json

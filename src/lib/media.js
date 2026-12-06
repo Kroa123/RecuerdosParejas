@@ -1,26 +1,47 @@
 import { getConfig } from './api'
 
+/*
+ * La Mock API rechaza (error 413) cualquier petición de más de 100 KB, contando el registro entero.
+ * En modo remoto cada imagen se ajusta hasta quedar por debajo de este tamaño (caracteres base64),
+ * dejando margen para el resto de campos (título, lugar, texto...).
+ */
+export const REMOTE_IMAGE_MAX_CHARS = 88000
+
+/* Pasos de tamaño máximo (px) y calidad JPEG que se prueban en orden hasta que la imagen entra */
+const REMOTE_STEPS = [
+  [1100, 0.62], [1100, 0.5], [960, 0.5], [860, 0.45], [760, 0.42], [660, 0.4], [560, 0.38], [460, 0.35],
+]
+
+function drawJpeg(img, max, quality) {
+  const scale = Math.min(1, max / Math.max(img.width, img.height))
+  const c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(img.width * scale))
+  c.height = Math.max(1, Math.round(img.height * scale))
+  const ctx = c.getContext('2d')
+  // JPEG no tiene transparencia: sin fondo, los PNG transparentes quedarían negros
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, c.width, c.height)
+  ctx.drawImage(img, 0, 0, c.width, c.height)
+  return c.toDataURL('image/jpeg', quality)
+}
+
 /* Reduce y comprime una imagen a JPEG base64 para que pese poco. */
-export function compressImage(file) {
-  const remote = getConfig().mode === 'remote'
-  const max = remote ? 1100 : 1800
-  const quality = remote ? 0.62 : 0.8
+export function compressImage(file, { maxChars = REMOTE_IMAGE_MAX_CHARS } = {}) {
+  // Solo la Mock API tiene el límite de 100 KB; Supabase guarda la foto como archivo en Storage
+  const strict = getConfig().provider === 'mockapi'
   return new Promise((resolve, reject) => {
     const img = new Image()
     const url = URL.createObjectURL(file)
     img.onload = () => {
       URL.revokeObjectURL(url)
       try {
-        const scale = Math.min(1, max / Math.max(img.width, img.height))
-        const c = document.createElement('canvas')
-        c.width = Math.max(1, Math.round(img.width * scale))
-        c.height = Math.max(1, Math.round(img.height * scale))
-        const ctx = c.getContext('2d')
-        // JPEG no tiene transparencia: sin fondo, los PNG transparentes quedarían negros
-        ctx.fillStyle = '#ffffff'
-        ctx.fillRect(0, 0, c.width, c.height)
-        ctx.drawImage(img, 0, 0, c.width, c.height)
-        resolve(c.toDataURL('image/jpeg', quality))
+        if (!strict) return resolve(drawJpeg(img, 1800, 0.82))
+        let out = ''
+        for (const [max, quality] of REMOTE_STEPS) {
+          out = drawJpeg(img, max, quality)
+          if (out.length <= maxChars) return resolve(out)
+        }
+        reject(new Error(`La imagen "${file.name}" tiene demasiado detalle para la Mock API incluso comprimida. Prueba con otra o recórtala.`))
       } catch {
         reject(new Error(`No se pudo procesar la imagen "${file.name}".`))
       }
@@ -45,8 +66,11 @@ export function fileToDataUrl(file) {
   })
 }
 
-/* Límite de videos subidos como archivo (base64). Con Mock API, mejor usar enlaces. */
-export const videoLimitMB = () => (getConfig().mode === 'remote' ? 2 : 60)
+/* Límite de videos subidos como archivo. Con Mock API, mejor usar enlaces; en Supabase hasta 30 MB (el plan gratis admite 50 MB por archivo; se deja margen para la memoria del celular). */
+export const videoLimitMB = () => {
+  const { provider } = getConfig()
+  return provider === 'mockapi' ? 2 : provider === 'supabase' ? 30 : 60
+}
 
 export async function fileToMedia(file) {
   if (file.type.startsWith('image/')) return { type: 'image', src: await compressImage(file) }

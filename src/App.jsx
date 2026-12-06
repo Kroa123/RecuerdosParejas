@@ -118,7 +118,8 @@ export default function App() {
   // La sorpresa del sobre: solo al entrar por la portada, una vez por visita
   const [envelope, setEnvelope] = useState(() => window.location.pathname === '/' && !envelopeSeen())
   const { pathname } = useLocation()
-  const mode = getConfig().mode
+  const { mode, provider } = getConfig()
+  const providerName = provider === 'supabase' ? 'Supabase' : 'la Mock API'
   const unread = useUnread(pathname)
   const scene = sceneFor(pathname)
 
@@ -209,7 +210,7 @@ export default function App() {
             </div>
             <button
               className="gear"
-              title={mode === 'remote' ? 'Conectado a la Mock API' : 'Guardando en este navegador'}
+              title={mode === 'remote' ? `Conectado a ${providerName}` : 'Guardando en este navegador'}
               onClick={() => { setSettings(true); setOpen(false) }}
             >
               <Icon name="settings" size={16} />
@@ -240,7 +241,7 @@ export default function App() {
 
         <footer className="foot mono dark">
           <span>hecho con cariño · {new Date().getFullYear()}</span>
-          <span className={`dot ${mode}`} /> <span>{mode === 'remote' ? 'mockapi' : 'indexeddb'}</span>
+          <span className={`dot ${mode}`} /> <span>{mode === 'remote' ? provider : 'indexeddb'}</span>
         </footer>
 
         {envelope && <Envelope onDone={() => setEnvelope(false)} />}

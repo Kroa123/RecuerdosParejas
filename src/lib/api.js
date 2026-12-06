@@ -1,5 +1,7 @@
 /*
  * Capa de datos.
+ *  - Si están VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY se usa Supabase (tabla `items`, fotos en
+ *    Storage). Es la opción principal; ver la sección Supabase más abajo y supabase/esquema.sql.
  *  - Si hay una URL de Mock API (variable VITE_MOCKAPI_URL o configurada desde el
  *    engranaje ⚙ de la página), se usa esa API REST (MockAPI.io o json-server).
  *  - Si no, todo se guarda en este navegador (IndexedDB), para que funcione al instante.
@@ -49,11 +51,30 @@ function safeSet(k, v) {
   try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k) } catch { /* sin storage */ }
 }
 
+const trimUrl = (u) => (u || '').trim().replace(/\/+$/, '')
+const SB_URL = trimUrl(import.meta.env.VITE_SUPABASE_URL)
+const SB_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim()
+const SB_TABLE = 'items'
+const SB_BUCKET = 'fotos'
+
+/* ¿Hay Supabase configurado en el despliegue? */
+export const supabaseConfigured = () => !!(SB_URL && SB_KEY)
+
+/*
+ * mode: 'remote' (datos compartidos) | 'local' (este navegador)
+ * provider: 'supabase' | 'mockapi' | 'local'
+ * Si hay Supabase en las variables de entorno se usa siempre, salvo que en Ajustes se haya elegido
+ * "solo este navegador" (URL guardada vacía). Cualquier URL de Mock API guardada antes de migrar
+ * se ignora, para que todos los navegadores pasen solos a Supabase.
+ */
 export function getConfig() {
+  const saved = safeGet(LS_URL)
+  if (supabaseConfigured() && saved !== '')
+    return { url: SB_URL, resource: SB_TABLE, mode: 'remote', provider: 'supabase' }
   // Una cadena vacía guardada significa "modo local forzado" (no cae en la variable de entorno)
-  const url = (safeGet(LS_URL) ?? import.meta.env.VITE_MOCKAPI_URL ?? '').trim().replace(/\/+$/, '')
+  const url = trimUrl(saved ?? import.meta.env.VITE_MOCKAPI_URL ?? '')
   const resource = (safeGet(LS_RES) || import.meta.env.VITE_MOCKAPI_RESOURCE || 'recuerdos').trim()
-  return { url, resource, mode: url ? 'remote' : 'local' }
+  return { url, resource, mode: url ? 'remote' : 'local', provider: url ? 'mockapi' : 'local' }
 }
 
 export function setConfig({ url, resource }) {
@@ -108,6 +129,188 @@ const remote = {
   create: (data) => http('', { method: 'POST', body: JSON.stringify(data) }),
   update: (id, data) => http(`/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   remove: (id) => http(`/${id}`, { method: 'DELETE' }),
+}
+
+/* ---------------- Supabase (tabla `items` + Storage `fotos`) ----------------
+ * Cada registro es una fila { id, kind, date, data } donde `data` (jsonb) guarda el resto de campos,
+ * así la app sigue viendo los mismos objetos que con la Mock API.
+ * Las imágenes/videos en base64 (data:...) se suben a Storage antes de guardar y se reemplazan
+ * por su URL pública. Al borrar un registro se borran también sus archivos.
+ * Ver supabase/esquema.sql.
+ */
+
+function sbHeaders(extra = {}) {
+  const h = { apikey: SB_KEY, ...extra }
+  // Las claves antiguas (JWT "eyJ...") van también como Bearer; las nuevas sb_publishable_ solo en apikey
+  if (SB_KEY.startsWith('eyJ')) h.Authorization = `Bearer ${SB_KEY}`
+  return h
+}
+
+async function sbFetch(path, opts = {}) {
+  let res
+  try {
+    res = await fetch(`${SB_URL}${path}`, { ...opts, headers: sbHeaders(opts.headers) })
+  } catch (e) {
+    if (e?.name === 'AbortError') throw e
+    throw new Error('Sin conexión con la base de datos. Revisa tu internet.')
+  }
+  if (!res.ok) {
+    let detail = ''
+    try { detail = (await res.json())?.message || '' } catch { /* sin cuerpo */ }
+    throw new Error(`Error ${res.status} de Supabase${detail ? `: ${detail}` : ''}`)
+  }
+  return res.status === 204 ? null : res.json().catch(() => null)
+}
+
+const fromRow = (r) => {
+  const item = { ...(r.data || {}), id: r.id, kind: r.kind }
+  if (r.date !== null && r.date !== undefined) item.date = Number(r.date)
+  return item
+}
+
+/* Una fecha no numérica (rara) se conserva dentro de data en vez de perderse */
+const toRow = (id, item) => {
+  const { id: _id, kind, date, ...data } = item
+  const d = Number(date)
+  const ok = date !== null && date !== undefined && date !== '' && Number.isFinite(d)
+  if (!ok && date !== null && date !== undefined) data.date = date
+  return { id: String(id), kind, date: ok ? Math.round(d) : null, data }
+}
+
+const firstRow = (rows) => {
+  if (!Array.isArray(rows) || !rows[0]) throw new Error('Supabase no devolvió el registro guardado.')
+  return fromRow(rows[0])
+}
+
+const PUBLIC_PREFIX = () => `${SB_URL}/storage/v1/object/public/${SB_BUCKET}/`
+const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' }
+
+async function uploadDataUrl(dataUrl, kind) {
+  const blob = await (await fetch(dataUrl)).blob()
+  const type = blob.type || 'application/octet-stream'
+  const path = `${kind || 'otros'}/${uid()}.${EXT[type] || 'bin'}`
+  await sbFetch(`/storage/v1/object/${SB_BUCKET}/${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': type, 'x-upsert': 'true', 'cache-control': 'max-age=31536000' },
+    body: blob,
+  })
+  return PUBLIC_PREFIX() + path
+}
+
+const isDataUrl = (v) => typeof v === 'string' && v.startsWith('data:')
+
+/*
+ * Sube a Storage los campos en base64 (src, image y media[].src).
+ * Devuelve { item, uploaded }: el registro con URLs y las rutas subidas (para borrarlas si falla el guardado).
+ * Si una subida falla, se borran las que ya habían subido.
+ */
+async function uploadInlineMedia(data) {
+  const item = { ...data }
+  const uploaded = []
+  const up = async (v) => {
+    const url = await uploadDataUrl(v, item.kind)
+    uploaded.push(url.slice(PUBLIC_PREFIX().length))
+    return url
+  }
+  try {
+    if (isDataUrl(item.src)) item.src = await up(item.src)
+    if (isDataUrl(item.image)) item.image = await up(item.image)
+    if (Array.isArray(item.media)) {
+      const media = []
+      for (const m of item.media) media.push(m && isDataUrl(m.src) ? { ...m, src: await up(m.src) } : m)
+      item.media = media
+    }
+  } catch (e) {
+    await removeFiles(uploaded)
+    throw e
+  }
+  return { item, uploaded }
+}
+
+/* Guarda con fn(item); si falla, borra lo que se acaba de subir */
+async function saveWithMedia(data, fn) {
+  const { item, uploaded } = await uploadInlineMedia(data)
+  try {
+    return await fn(item)
+  } catch (e) {
+    await removeFiles(uploaded)
+    throw e
+  }
+}
+
+const hasMediaFields = (i) => !!i && ('src' in i || 'image' in i || 'media' in i)
+
+/* Rutas (dentro del bucket) de los archivos propios que usa un registro */
+function storagePaths(item) {
+  if (!item) return []
+  const prefix = PUBLIC_PREFIX()
+  const urls = [item.src, item.image, ...(Array.isArray(item.media) ? item.media.map((m) => m?.src) : [])]
+  return urls.filter((u) => typeof u === 'string' && u.startsWith(prefix)).map((u) => u.slice(prefix.length))
+}
+
+async function removeFiles(paths) {
+  if (!paths.length) return
+  await sbFetch(`/storage/v1/object/${SB_BUCKET}`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prefixes: paths }),
+  }).catch(() => { /* un archivo huérfano no impide el borrado */ })
+}
+
+const SB_SELECT = 'select=id,kind,date,data'
+const PAGE = 1000 // PostgREST devuelve como mucho 1000 filas por petición: se pide por páginas
+
+async function sbList(filter = '') {
+  const out = []
+  for (let offset = 0; ; offset += PAGE) {
+    const rows = await sbFetch(`/rest/v1/${SB_TABLE}?${SB_SELECT}${filter}&order=id&limit=${PAGE}&offset=${offset}`)
+    const list = Array.isArray(rows) ? rows : []
+    out.push(...list.map(fromRow))
+    if (list.length < PAGE) return out
+  }
+}
+
+const supabase = {
+  list: () => sbList(),
+  listKind: (kind) => sbList(`&kind=eq.${encodeURIComponent(kind)}`),
+  get: async (id) => {
+    const rows = await sbFetch(`/rest/v1/${SB_TABLE}?${SB_SELECT}&id=eq.${encodeURIComponent(id)}`)
+    return rows?.[0] ? fromRow(rows[0]) : null
+  },
+  create: (data) => saveWithMedia(data, async (item) => firstRow(await sbFetch(`/rest/v1/${SB_TABLE}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
+    body: JSON.stringify(toRow(uid(), item)),
+  }))),
+  /*
+   * Reemplaza el registro completo (como el PUT de la Mock API). Si ya no existe (lo borró la otra
+   * persona) lanza "Error 404" en vez de recrearlo. Las fotos que el registro deja de usar se borran.
+   */
+  update: async (id, data) => {
+    const before = hasMediaFields(data) ? await supabase.get(id) : null
+    const saved = await saveWithMedia(data, async (item) => {
+      const rows = await sbFetch(`/rest/v1/${SB_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
+        body: JSON.stringify(toRow(id, item)),
+      })
+      if (!Array.isArray(rows) || !rows.length) throw new Error('Error 404 de Supabase: el registro ya no existe.')
+      return fromRow(rows[0])
+    })
+    if (before) {
+      const keep = new Set(storagePaths(saved))
+      await removeFiles(storagePaths(before).filter((p) => !keep.has(p)))
+    }
+    return saved
+  },
+  remove: async (id) => {
+    const rows = await sbFetch(`/rest/v1/${SB_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Prefer: 'return=representation' },
+    })
+    await removeFiles((rows || []).flatMap((r) => storagePaths(fromRow(r))))
+    return null
+  },
 }
 
 /* ---------------- Local (IndexedDB) ---------------- */
@@ -166,7 +369,10 @@ const local = {
   remove: (id) => tx('readwrite', (s) => s.delete(id)),
 }
 
-const backend = () => (getConfig().mode === 'remote' ? remote : local)
+const backend = () => {
+  const { provider } = getConfig()
+  return provider === 'supabase' ? supabase : provider === 'mockapi' ? remote : local
+}
 
 /* ---------------- API pública ---------------- */
 
@@ -254,7 +460,10 @@ export async function testConnection(url, resource) {
 /* Solo los elementos de un tipo (pide a la API filtrado, así el chat no descarga las fotos) */
 export async function listByKind(kind) {
   let list
-  if (getConfig().mode === 'remote') {
+  const { provider } = getConfig()
+  if (provider === 'supabase') {
+    list = await supabase.listKind(kind)
+  } else if (provider === 'mockapi') {
     try {
       list = await http(`?kind=${encodeURIComponent(kind)}`)
     } catch (e) {
