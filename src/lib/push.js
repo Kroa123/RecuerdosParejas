@@ -40,6 +40,19 @@ function keyToBytes(base64) {
   return Uint8Array.from(raw, (c) => c.charCodeAt(0))
 }
 
+/* Marca de que este dispositivo activó los avisos: permite recuperarlos si el navegador pierde la suscripción */
+const ON_KEY = 'recuerdos.pushOn'
+const wasOn = () => { try { return localStorage.getItem(ON_KEY) === '1' } catch { return false } }
+const markOn = (on) => { try { on ? localStorage.setItem(ON_KEY, '1') : localStorage.removeItem(ON_KEY) } catch { /* sin storage */ } }
+
+/* Activar, desactivar y sincronizar van de a uno: a la vez podrían guardar dos registros */
+let queue = Promise.resolve()
+function serial(fn) {
+  const run = queue.then(fn)
+  queue = run.catch(() => {})
+  return run
+}
+
 const register = () => navigator.serviceWorker.register('/sw.js')
 
 async function currentSubscription() {
@@ -91,7 +104,9 @@ async function saveSubscription(sub, author) {
  * registro se borró en la Mock API (p. ej. tras un 410), se vuelve a guardar. Así "on"
  * significa que de verdad le llegarán los avisos.
  */
-export async function pushStatus() {
+export const pushStatus = () => serial(checkStatus)
+
+async function checkStatus() {
   if (!pushAvailable()) return 'unavailable'
   if (Notification.permission === 'denied') return 'denied'
   if (Notification.permission !== 'granted') return 'off'
@@ -99,10 +114,11 @@ export async function pushStatus() {
     // Se vuelve a registrar: así el service worker se actualiza solo
     const reg = await register()
     const sub = await reg.pushManager.getSubscription()
-    if (!sub) return 'off'
+    if (!sub && !wasOn()) return 'off'
     const author = myName()
     if (!author) return 'off'
-    await saveSubscription(sameKey(sub) ? sub : await subscribe(reg), author)
+    await saveSubscription(sub && sameKey(sub) ? sub : await subscribe(await navigator.serviceWorker.ready), author)
+    markOn(true)
     return 'on'
   } catch {
     return 'off'
@@ -119,27 +135,31 @@ export async function enablePush(author) {
       ? 'Bloqueaste las notificaciones. Actívalas en los ajustes del sitio (candado junto a la dirección) y vuelve a intentarlo.'
       : 'No se concedió el permiso para notificaciones.')
   }
-  await register()
-  const reg = await navigator.serviceWorker.ready
-  const sub = await subscribe(reg)
-  try {
-    await saveSubscription(sub, author)
-  } catch (e) {
-    // Sin registro en la Mock API no llegarían avisos: se deshace para no mostrar "activado"
-    await sub.unsubscribe().catch(() => {})
-    throw e
-  }
+  await serial(async () => {
+    await register()
+    const reg = await navigator.serviceWorker.ready
+    const sub = await subscribe(reg)
+    try {
+      await saveSubscription(sub, author)
+      markOn(true)
+    } catch (e) {
+      // Sin registro en la Mock API no llegarían avisos: se deshace para no mostrar "activado"
+      await sub.unsubscribe().catch(() => {})
+      throw e
+    }
+  })
 }
 
 /* Da de baja este dispositivo */
-export async function disablePush() {
+export const disablePush = () => serial(async () => {
+  markOn(false)
   const sub = await currentSubscription()
   if (!sub) return
   const { endpoint } = sub.toJSON()
   await sub.unsubscribe().catch(() => {})
   const recs = await recordsOf(endpoint)
   await Promise.allSettled(recs.map((s) => deleteItem(s.id)))
-}
+})
 
 /* Si cambia el nombre en el chat, la suscripción pasa a ese nombre (sin pedir permiso) */
 export async function renamePush(author) {

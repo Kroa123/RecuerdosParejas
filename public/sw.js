@@ -19,7 +19,8 @@ self.addEventListener('push', (event) => {
     // Si la página del aviso (p. ej. el chat) ya está abierta y enfocada, se ve ahí: no hace falta avisar
     const target = new URL(data.url || '/chat', self.location.origin).pathname
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-    if (wins.some((w) => w.focused && new URL(w.url).pathname.startsWith(target))) return
+    // (los recordatorios del calendario traen `always`: se muestran igual)
+    if (!data.always && wins.some((w) => w.focused && new URL(w.url).pathname.startsWith(target))) return
 
     await self.registration.showNotification(data.title || 'Nuevo mensaje', {
       body: data.body || '',

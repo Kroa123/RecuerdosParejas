@@ -16,6 +16,7 @@ import ErrorBoundary from './components/ErrorBoundary'
 import { getConfig, listByKind } from './lib/api'
 import { authorOf, chatSeenAt, myName } from './lib/chat'
 import { cachedCouple } from './lib/couple'
+import { pushStatus } from './lib/push'
 import { hasOpenDialog } from './hooks/useDialog'
 
 /*
@@ -44,6 +45,7 @@ function lazyPage(load) {
 }
 
 // Secciones de "Más": se cargan aparte (Leaflet no entra en el bundle principal)
+const Calendario = lazyPage(() => import('./pages/Calendario'))
 const Capsula = lazyPage(() => import('./pages/Capsula'))
 const Mapa = lazyPage(() => import('./pages/Mapa'))
 const Pregunta = lazyPage(() => import('./pages/Pregunta'))
@@ -59,6 +61,7 @@ const links = [
 
 // Agrupadas en el desplegable "Más" (en el menú móvil se ven como una sección)
 const moreLinks = [
+  { to: '/calendario', label: 'Calendario', icon: 'calendar' },
   { to: '/capsula', label: 'Cápsula del tiempo', icon: 'gift' },
   { to: '/mapa', label: 'Mapa de recuerdos', icon: 'map' },
   { to: '/pregunta', label: 'Pregunta del día', icon: 'help' },
@@ -129,6 +132,10 @@ export default function App() {
   const moreBtnRef = useRef(null)
   const moreOpenRef = useRef(false)
   const moreActive = moreLinks.some((l) => pathname.startsWith(l.to))
+
+  // Al abrir la página se renueva la suscripción de este dispositivo (si ya tenía los avisos activados),
+  // para que sigan llegando aunque Android o el navegador la hayan cambiado. No pide permiso.
+  useEffect(() => { pushStatus() }, [])
 
   useEffect(() => { window.scrollTo(0, 0); setOpen(false); setMoreOpen(false) }, [pathname])
 
@@ -231,6 +238,7 @@ export default function App() {
               <Route path="/videos/:categoria" element={<CategoriaDetalle kind="video" />} />
               <Route path="/chat" element={<Chat />} />
               <Route path="/informacion" element={<Informacion />} />
+              <Route path="/calendario" element={<Lazy><Calendario /></Lazy>} />
               <Route path="/capsula" element={<Lazy><Capsula /></Lazy>} />
               <Route path="/mapa" element={<Lazy><Mapa /></Lazy>} />
               <Route path="/pregunta" element={<Lazy><Pregunta /></Lazy>} />

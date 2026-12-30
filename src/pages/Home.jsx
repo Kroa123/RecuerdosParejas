@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { createItem, listByKind } from '../lib/api'
 import { notifyPartner } from '../lib/push'
 import { cachedCouple, daysTogether, loadCouple, saveCouple } from '../lib/couple'
+import { addDays, anniversaryEvent, formatDay, isTime, relativeDay, todayKey, upcoming } from '../lib/calendar'
 import { formatDate, fromDateInput, toDateInput } from '../lib/media'
 import Icon from '../components/Icon'
 import Modal from '../components/Modal'
@@ -12,6 +13,7 @@ import NudgeButton from '../components/NudgeButton'
 
 const HOLD_MS = 4000 // tiempo manteniendo presionado para que explote
 const BOOM_MS = 2000 // duración de la explosión
+const NEXT_DAYS = 30 // hasta cuándo mira "Lo que viene"
 const SMALL_HEART = 'M12 21s-8-5.2-8-11.2A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8C20 15.8 12 21 12 21z'
 
 const SECTIONS = [
@@ -63,6 +65,56 @@ function CoupleForm({ couple, onSaved, onClose }) {
         <button className="btn wide" disabled={saving}>{saving ? 'Guardando…' : 'Guardar'}</button>
       </form>
     </Modal>
+  )
+}
+
+/* Próximos planes del calendario. Carga aparte: si falla, el resto de la portada sigue igual */
+function NextPlans({ couple }) {
+  const [events, setEvents] = useState(null) // null = cargando
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    listByKind('event')
+      .then((l) => { if (alive) setEvents(l) })
+      .catch(() => { if (alive) { setFailed(true); setEvents([]) } })
+    return () => { alive = false }
+  }, [])
+
+  const next = useMemo(() => {
+    if (!events) return []
+    const anniversary = anniversaryEvent(couple)
+    const limit = addDays(todayKey(), NEXT_DAYS)
+    return upcoming(anniversary ? [...events, anniversary] : events, new Date(), 3).filter((x) => x.day <= limit)
+  }, [events, couple])
+
+  let empty = ''
+  if (failed) empty = 'No se pudieron cargar los planes.'
+  else if (events) empty = events.length ? `No hay planes para los próximos ${NEXT_DAYS} días.` : ''
+
+  return (
+    <section className="home-next" aria-labelledby="home-next-title" aria-busy={!events}>
+      <div className="block-head">
+        <h2 id="home-next-title">Lo que viene</h2>
+        <Link to="/calendario" className="link-light">
+          {events && !failed && events.length === 0 && next.length === 0 ? 'Anotar el primer plan' : 'Ver el calendario'}
+        </Link>
+      </div>
+      {next.length > 0 && (
+        <ul className="home-next-list">
+          {next.map(({ event, day }) => (
+            <li key={event.id}>
+              <Link to="/calendario" state={{ day }} className="home-next-item">
+                <span className="home-next-date">{formatDay(day, { day: 'numeric', month: 'short' })}</span>{' '}
+                <span className="home-next-title">{event.title}</span>{' '}
+                <span className="home-next-when">{relativeDay(day)}{isTime(event.time) && `, ${event.time}`}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      {next.length === 0 && empty && <p className="home-next-empty">{empty}</p>}
+    </section>
   )
 }
 
@@ -260,6 +312,9 @@ export default function Home() {
           ))}
         </dl>
       </div>
+
+      {/* ---------- Próximos planes del calendario ---------- */}
+      <NextPlans couple={couple} />
 
       {/* ---------- Últimas fotos en polaroid ---------- */}
       <div className="polaroids-wrap">

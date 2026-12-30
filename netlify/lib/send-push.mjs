@@ -23,9 +23,11 @@ export function pushEnv() {
   }
 }
 
-/* Suscripciones válidas guardadas */
+/* Suscripciones válidas guardadas (sin repetir dispositivo) */
 export async function listSubs({ store }) {
-  return (await store.list('pushSub')).filter((s) => s.endpoint && s.keys?.p256dh && s.keys?.auth)
+  return (await store.list('pushSub'))
+    .filter((s) => s.endpoint && s.keys?.p256dh && s.keys?.auth)
+    .filter((s, i, list) => list.findIndex((x) => x.endpoint === s.endpoint) === i)
 }
 
 let vapidReady = false

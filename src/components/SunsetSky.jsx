@@ -24,6 +24,8 @@ export const SCENES = {
   mapa: { land: 'sea', sun: [800, 602], label: 'Costa al atardecer', reflect: 1 },
   // Pregunta del día: playa al anochecer, tranquila para pensar la respuesta
   pregunta: { land: 'beach', sun: [800, 612], label: 'Playa al anochecer', dusk: true, reflect: 0.7 },
+  // Calendario: el lago de la cápsula, todavía con la luz del atardecer
+  calendario: { land: 'lake', sun: [800, 606], label: 'Lago al atardecer', reflect: 0.85 },
 }
 
 export function sceneFor(pathname) {

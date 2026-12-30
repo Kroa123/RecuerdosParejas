@@ -20,6 +20,9 @@
  *   capsule -> cápsula del tiempo                { author, title, text, image?, openAt, date, notified? }
  *   answer  -> respuesta a la pregunta del día    { key: 'YYYY-MM-DD' (día en Lima), author, text, date, edited? }
  *   dailyLog -> avisos diarios ya enviados       { key: 'YYYY-MM-DD', date } (lo crea netlify/functions/daily.mjs)
+ *   event   -> plan del calendario               { author, title, type, day, time, place, note, repeat, remind: [min],
+ *                                                  remindSince, date } (ver lib/calendar.js)
+ *   eventLog -> avisos del calendario enviados    { key, date } (lo crea netlify/functions/reminders.mjs)
  *   chatTopic -> tema del chat                   { name, date }
  *   couple  -> datos de la pareja                { names: { M, D }, since }
  *   pushSub -> suscripción a notificaciones      { author, endpoint, keys: { p256dh, auth }, date } (ver lib/push.js)
@@ -479,7 +482,7 @@ export async function listByKind(kind) {
 
 /* Exporta / importa todo (útil para pasar de local a la Mock API) */
 /* Las suscripciones push (pushSub) son de cada dispositivo: no van en el respaldo */
-const NO_BACKUP_KINDS = ['pushSub', 'typing', 'dailyLog']
+const NO_BACKUP_KINDS = ['pushSub', 'typing', 'dailyLog', 'eventLog']
 
 export async function exportAll() {
   const all = (await backend().list()) || []

@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "MyD siempre juntos",
+  "short_name": "MyD",
+  "description": "Nuestro rincón para guardar recuerdos, fotos, videos, mensajitos y una carta: siempre juntos.",
+  "lang": "es",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#3a1a52",
+  "background_color": "#3a1a52",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
